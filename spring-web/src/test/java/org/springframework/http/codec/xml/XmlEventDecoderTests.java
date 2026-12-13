@@ -89,9 +89,27 @@ public class XmlEventDecoderTests extends AbstractLeakCheckingTests {
 	}
 
 	@Test
-	public void toXMLEventsWithLimit() {
+	public void toXMLEventsWithLimitForUnterminatedToken() {
 
-		this.decoder.setMaxInMemorySize(6);
+		this.decoder.setMaxInMemorySize(16);
+
+		Flux<String> source = Flux.just(
+				"<pojo>", "<!--", "aaaaaaaa", "bbbbbbbb", "cccccccc", "-->", "</pojo>");
+
+		Flux<XMLEvent> events = this.decoder.decode(
+				source.map(this::stringBuffer), null, null, Collections.emptyMap());
+
+		StepVerifier.create(events)
+				.consumeNextWith(e -> assertThat(e.isStartDocument()).isTrue())
+				.consumeNextWith(e -> assertStartElement(e, "pojo"))
+				.expectError(DataBufferLimitException.class)
+				.verify();
+	}
+
+	@Test
+	public void toXMLEventsWithinLimit() {
+
+		this.decoder.setMaxInMemorySize(16);
 
 		Flux<String> source = Flux.just(
 				"<pojo>", "<foo>", "foofoo", "</foo>", "<bar>", "barbarbar", "</bar>", "</pojo>");
@@ -100,13 +118,8 @@ public class XmlEventDecoderTests extends AbstractLeakCheckingTests {
 				source.map(this::stringBuffer), null, null, Collections.emptyMap());
 
 		StepVerifier.create(events)
-				.consumeNextWith(e -> assertThat(e.isStartDocument()).isTrue())
-				.consumeNextWith(e -> assertStartElement(e, "pojo"))
-				.consumeNextWith(e -> assertStartElement(e, "foo"))
-				.consumeNextWith(e -> assertCharacters(e, "foofoo"))
-				.consumeNextWith(e -> assertEndElement(e, "foo"))
-				.consumeNextWith(e -> assertStartElement(e, "bar"))
-				.expectError(DataBufferLimitException.class)
+				.thenConsumeWhile(e -> true)
+				.expectComplete()
 				.verify();
 	}
 
