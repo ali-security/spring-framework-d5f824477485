@@ -281,6 +281,20 @@ class UriComponentsBuilderTests {
 				UriComponentsBuilder.fromHttpUrl("http://[1abc:2abc:3abc::5ABC:6abc:8080/resource"));
 	}
 
+	@Test  // CVE-2024-22262
+	void fromUriStringWithBackslashBeforeUserInfo() {
+		UriComponents result = UriComponentsBuilder.fromUriString("https://evil.com\\@trusted.com/path").build();
+		assertThat(result.getUserInfo()).isNull();
+		assertThat(result.getHost()).isEqualTo("evil.com");
+	}
+
+	@Test  // CVE-2024-22262
+	void fromHttpUrlWithBackslashBeforeUserInfo() {
+		UriComponents result = UriComponentsBuilder.fromHttpUrl("https://evil.com\\@trusted.com/path").build();
+		assertThat(result.getUserInfo()).isNull();
+		assertThat(result.getHost()).isEqualTo("evil.com");
+	}
+
 	@Test
 	void fromHttpUrlWithoutFragment() {
 		String httpUrl = "http://localhost:8080/test/print";
