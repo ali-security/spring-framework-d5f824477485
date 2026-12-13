@@ -135,6 +135,173 @@ public class DefaultPartHttpMessageReaderTests  {
 		}
 
 	@ParameterizedDefaultPartHttpMessageReaderTest
+	public void bareLineFeedInHeaderValueIsRejected(String displayName, DefaultPartHttpMessageReader reader) {
+		String body = "--boundary\r\n" +
+				"Content-Disposition: form-data; name=\"test\"\nContent-Type: text/plain\r\n" +
+				"\r\n" +
+				"content" +
+				"\r\n--boundary--\r\n";
+		DataBuffer buffer = bufferFactory.wrap(body.getBytes(UTF_8));
+
+		MockServerHttpRequest request = MockServerHttpRequest.post("/")
+				.contentType(new MediaType("multipart", "form-data", singletonMap("boundary", "boundary")))
+				.body(Flux.just(buffer));
+
+		Flux<Part> result = reader.read(forClass(Part.class), request, emptyMap());
+
+		StepVerifier.create(result)
+				.expectError(DecodingException.class)
+				.verify();
+	}
+
+	@ParameterizedDefaultPartHttpMessageReaderTest
+	public void headerLineWithoutColonIsRejected(String displayName, DefaultPartHttpMessageReader reader) {
+		String body = "--boundary\r\n" +
+				"not-a-header-line\r\n" +
+				"\r\n" +
+				"content" +
+				"\r\n--boundary--\r\n";
+		DataBuffer buffer = bufferFactory.wrap(body.getBytes(UTF_8));
+
+		MockServerHttpRequest request = MockServerHttpRequest.post("/")
+				.contentType(new MediaType("multipart", "form-data", singletonMap("boundary", "boundary")))
+				.body(Flux.just(buffer));
+
+		Flux<Part> result = reader.read(forClass(Part.class), request, emptyMap());
+
+		StepVerifier.create(result)
+				.expectError(DecodingException.class)
+				.verify();
+	}
+
+	@ParameterizedDefaultPartHttpMessageReaderTest
+	public void bareCarriageReturnInHeaderValueIsRejected(String displayName, DefaultPartHttpMessageReader reader) {
+		String body = "--boundary\r\n" +
+				"Content-Disposition: form-data; name=\"test\"\rContent-Type: text/plain\r\n" +
+				"\r\n" +
+				"content" +
+				"\r\n--boundary--\r\n";
+		DataBuffer buffer = bufferFactory.wrap(body.getBytes(UTF_8));
+
+		MockServerHttpRequest request = MockServerHttpRequest.post("/")
+				.contentType(new MediaType("multipart", "form-data", singletonMap("boundary", "boundary")))
+				.body(Flux.just(buffer));
+
+		Flux<Part> result = reader.read(forClass(Part.class), request, emptyMap());
+
+		StepVerifier.create(result)
+				.expectError(DecodingException.class)
+				.verify();
+	}
+
+	@ParameterizedDefaultPartHttpMessageReaderTest
+	public void partialBoundaryIsTreatedAsBodyContent(String displayName, DefaultPartHttpMessageReader reader)
+			throws InterruptedException {
+
+		MockServerHttpRequest request = createRequest(
+				new ClassPathResource("partial-boundary.multipart", getClass()), "boundary");
+
+		Flux<Part> result = reader.read(forClass(Part.class), request, emptyMap());
+
+		CountDownLatch latch = new CountDownLatch(1);
+		StepVerifier.create(result)
+				.consumeNextWith(part -> testPart(part, null, "line one\r\n--boundaryXline two\r\nline three", latch))
+				.verifyComplete();
+
+		assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+	}
+
+	@ParameterizedDefaultPartHttpMessageReaderTest
+	public void partialBoundarySplitAcrossBuffersIsTreatedAsBodyContent(String displayName,
+			DefaultPartHttpMessageReader reader) throws InterruptedException {
+
+		MockServerHttpRequest request = createRequest(
+				new ClassPathResource("partial-boundary.multipart", getClass()), "boundary", 1);
+
+		Flux<Part> result = reader.read(forClass(Part.class), request, emptyMap());
+
+		CountDownLatch latch = new CountDownLatch(1);
+		StepVerifier.create(result)
+				.consumeNextWith(part -> testPart(part, null, "line one\r\n--boundaryXline two\r\nline three", latch))
+				.verifyComplete();
+
+		assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+	}
+
+	@ParameterizedDefaultPartHttpMessageReaderTest
+	public void partialBoundaryInBodyDoesNotStartNewPart(String displayName, DefaultPartHttpMessageReader reader) {
+		String body = "--boundary\r\n" +
+				"Content-Disposition: form-data; name=\"field\"\r\n" +
+				"\r\n" +
+				"value\r\n" +
+				"--boundaryX\r\n" +
+				"Content-Disposition: form-data; name=\"smuggled\"\r\n" +
+				"\r\n" +
+				"smuggled" +
+				"\r\n--boundary--\r\n";
+		DataBuffer buffer = bufferFactory.wrap(body.getBytes(UTF_8));
+
+		MockServerHttpRequest request = MockServerHttpRequest.post("/")
+				.contentType(new MediaType("multipart", "form-data", singletonMap("boundary", "boundary")))
+				.body(Flux.just(buffer));
+
+		Flux<Part> result = reader.read(forClass(Part.class), request, emptyMap());
+
+		StepVerifier.create(result)
+				.consumeNextWith(part -> testBrowserFormField(part, "field", "value\r\n" +
+						"--boundaryX\r\n" +
+						"Content-Disposition: form-data; name=\"smuggled\"\r\n" +
+						"\r\n" +
+						"smuggled"))
+				.verifyComplete();
+	}
+
+	@ParameterizedDefaultPartHttpMessageReaderTest
+	public void partialBoundaryInPreambleIsIgnored(String displayName, DefaultPartHttpMessageReader reader) {
+		String body = "--boundaryX: preamble\r\n" +
+				"Content-Disposition: form-data; name=\"smuggled\"\r\n" +
+				"\r\n" +
+				"smuggled\r\n" +
+				"--boundary\r\n" +
+				"Content-Disposition: form-data; name=\"field\"\r\n" +
+				"\r\n" +
+				"value" +
+				"\r\n--boundary--\r\n";
+		DataBuffer buffer = bufferFactory.wrap(body.getBytes(UTF_8));
+
+		MockServerHttpRequest request = MockServerHttpRequest.post("/")
+				.contentType(new MediaType("multipart", "form-data", singletonMap("boundary", "boundary")))
+				.body(Flux.just(buffer));
+
+		Flux<Part> result = reader.read(forClass(Part.class), request, emptyMap());
+
+		StepVerifier.create(result)
+				.consumeNextWith(part -> testBrowserFormField(part, "field", "value"))
+				.verifyComplete();
+	}
+
+	@ParameterizedDefaultPartHttpMessageReaderTest
+	public void boundarySplitAcrossBuffers(String displayName, DefaultPartHttpMessageReader reader)
+			throws InterruptedException {
+
+		// single-byte buffers: the CR LF or -- that follows each boundary spans two buffers
+		MockServerHttpRequest request = createRequest(
+				new ClassPathResource("simple.multipart", getClass()), "simple-boundary", 1);
+
+		Flux<Part> result = reader.read(forClass(Part.class), request, emptyMap());
+
+		CountDownLatch latch = new CountDownLatch(2);
+		StepVerifier.create(result)
+				.consumeNextWith(part -> testPart(part, null,
+						"This is implicitly typed plain ASCII text.\r\nIt does NOT end with a linebreak.", latch)).as("Part 1")
+				.consumeNextWith(part -> testPart(part, null,
+						"This is explicitly typed plain ASCII text.\r\nIt DOES end with a linebreak.\r\n", latch)).as("Part 2")
+				.verifyComplete();
+
+		assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+	}
+
+	@ParameterizedDefaultPartHttpMessageReaderTest
 	public void noEndBoundary(String displayName, DefaultPartHttpMessageReader reader) {
 		MockServerHttpRequest request = createRequest(
 				new ClassPathResource("no-end-boundary.multipart", getClass()), "boundary");
@@ -437,8 +604,12 @@ public class DefaultPartHttpMessageReaderTests  {
 	}
 
 	private MockServerHttpRequest createRequest(Resource resource, String boundary) {
+		return createRequest(resource, boundary, BUFFER_SIZE);
+	}
+
+	private MockServerHttpRequest createRequest(Resource resource, String boundary, int bufferSize) {
 		Flux<DataBuffer> body = DataBufferUtils
-				.readByteChannel(resource::readableChannel, bufferFactory, BUFFER_SIZE);
+				.readByteChannel(resource::readableChannel, bufferFactory, bufferSize);
 
 		MediaType contentType = new MediaType("multipart", "form-data", singletonMap("boundary", boundary));
 		return MockServerHttpRequest.post("/")

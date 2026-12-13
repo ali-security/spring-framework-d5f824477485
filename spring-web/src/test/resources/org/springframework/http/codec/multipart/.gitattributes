@@ -1,0 +1,2 @@
+# Keep the CR LF line endings of this fixture byte-exact in diffs and patches.
+partial-boundary.multipart binary
